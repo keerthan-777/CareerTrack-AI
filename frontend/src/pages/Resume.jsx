@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import api from "../api/axios";
 import {
   FileText,
@@ -8,7 +8,11 @@ import {
   Plus,
   Trash2,
   Loader2,
+  FileUp,
+  X,
 } from "lucide-react";
+
+const MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 const createSampleResume = () => ({
   full_name: "Jordan Lee",
@@ -52,6 +56,22 @@ const createSampleResume = () => ({
   ],
 });
 
+function formatFileSize(bytes) {
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function createResumeFilename(fullName) {
+  const safeName = fullName
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  return `${safeName || "Resume"}_Resume.pdf`;
+}
+
 // Convert FastAPI/Pydantic errors into plain text before rendering in React.
 function getReadableError(detail, fallback) {
   if (typeof detail === "string" && detail.trim()) {
@@ -78,6 +98,17 @@ function getReadableError(detail, fallback) {
 
 export default function Resume({ demoMode = false }) {
   const [activeTab, setActiveTab] = useState("analyzer");
+  const resumePreviewRef = useRef(null);
+  const [previewScrollRequest, setPreviewScrollRequest] = useState(0);
+
+  useEffect(() => {
+    if (demoMode && previewScrollRequest > 0) {
+      resumePreviewRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [demoMode, previewScrollRequest]);
 
   // ATS Analyzer states
   const [jobDescription, setJobDescription] = useState(
@@ -86,9 +117,13 @@ export default function Resume({ demoMode = false }) {
   const [userSkills, setUserSkills] = useState(
     demoMode ? "React, TypeScript, CSS, REST APIs, Git, Node.js" : ""
   );
+  const [analysisInputMode, setAnalysisInputMode] = useState("manual");
+  const [resumeFile, setResumeFile] = useState(null);
+  const [isDraggingResume, setIsDraggingResume] = useState(false);
   const [analysis, setAnalysis] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzerError, setAnalyzerError] = useState("");
+  const resumeFileInputRef = useRef(null);
 
   // Resume states
   const [resume, setResume] = useState(() => demoMode ? createSampleResume() : ({
@@ -124,32 +159,95 @@ export default function Resume({ demoMode = false }) {
   }));
 
   const [generating, setGenerating] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [resumeError, setResumeError] = useState("");
   const [showResumePreview, setShowResumePreview] = useState(false);
+
+  const selectResumeFile = (file) => {
+    if (!file) return;
+
+    const extension = file.name.split(".").pop().toLowerCase();
+    if (file.size === 0) {
+      setResumeFile(null);
+      setAnalyzerError("The selected file is empty.");
+    } else if (file.size > MAX_RESUME_UPLOAD_BYTES) {
+      setResumeFile(null);
+      setAnalyzerError("Resume files must be 5 MB or smaller.");
+    } else if (!["pdf", "docx"].includes(extension)) {
+      setResumeFile(null);
+      setAnalyzerError("Unsupported file type. Choose a PDF or DOCX file.");
+    } else {
+      setResumeFile(file);
+      setAnalyzerError("");
+    }
+
+    setAnalysis(null);
+  };
+
+  const handleResumeFileChange = (e) => {
+    selectResumeFile(e.target.files?.[0]);
+    e.target.value = "";
+  };
 
   // ATS Resume Analysis
   const analyzeResume = async (e) => {
     e.preventDefault();
-    setAnalyzing(true);
     setAnalyzerError("");
     setAnalysis(null);
 
-    try {
-      const skills = userSkills
-        .split(/[,;\n]+/)
-        .map((skill) => skill.trim())
-        .filter(Boolean);
+    const jobDescriptionText = jobDescription.trim();
+    if (jobDescriptionText.length < 30) {
+      setAnalyzerError("Enter a job description with at least 30 characters.");
+      return;
+    }
 
-      const response = await api.post("/resume/analyze", {
-        job_description: jobDescription,
-        user_skills: skills,
-      }, { skipAuth: demoMode });
+    const skills = userSkills
+      .split(/[,;\n]+/)
+      .map((skill) => skill.trim())
+      .filter(Boolean);
+
+    if (analysisInputMode === "manual" && skills.length === 0) {
+      setAnalyzerError("Enter at least one skill to compare with the job description.");
+      return;
+    }
+
+    if (analysisInputMode === "upload" && !resumeFile) {
+      setAnalyzerError("Upload a PDF or DOCX resume before analyzing.");
+      return;
+    }
+
+    setAnalyzing(true);
+    try {
+      let response;
+      if (analysisInputMode === "upload") {
+        const formData = new FormData();
+        formData.append("resume_file", resumeFile);
+        formData.append("job_description", jobDescriptionText);
+        response = await api.post("/resume/analyze-upload", formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+          skipAuth: demoMode,
+        });
+      } else {
+        response = await api.post(
+          "/resume/analyze",
+          {
+            job_description: jobDescriptionText,
+            user_skills: skills,
+          },
+          { skipAuth: demoMode }
+        );
+      }
 
       setAnalysis(response.data);
     } catch (err) {
       const detail = err.response?.data?.detail;
       setAnalyzerError(
-        getReadableError(detail, "Unable to analyze resume.")
+        getReadableError(
+          detail,
+          err.response
+            ? `Analysis failed with status ${err.response.status}.`
+            : err.message || "Unable to analyze resume."
+        )
       );
     } finally {
       setAnalyzing(false);
@@ -188,17 +286,9 @@ export default function Resume({ demoMode = false }) {
     }));
   };
 
-  // Generate ATS Resume PDF
-  const generateResume = async (e) => {
-    e.preventDefault();
-    setGenerating(true);
+  const downloadResumePdf = async () => {
+    setDownloadingPdf(true);
     setResumeError("");
-
-    if (demoMode) {
-      setShowResumePreview(true);
-      setGenerating(false);
-      return;
-    }
 
     try {
       const payload = {
@@ -250,13 +340,13 @@ export default function Resume({ demoMode = false }) {
 
       const link = document.createElement("a");
       link.href = url;
-      link.download = "CareerTrack_ATS_Resume.pdf";
+      link.download = createResumeFilename(resume.full_name);
 
       document.body.appendChild(link);
       link.click();
       link.remove();
 
-      window.URL.revokeObjectURL(url);
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
     } catch (err) {
       let message = "Unable to generate resume.";
 
@@ -266,10 +356,12 @@ export default function Resume({ demoMode = false }) {
             await err.response.data.text()
           );
 
-          message = getReadableError(
-            errorData.detail,
-            "Resume generation failed. Check your input."
-          );
+          message = demoMode && [401, 403].includes(err.response.status)
+            ? "Sign in to download a generated resume PDF."
+            : getReadableError(
+                errorData.detail,
+                "Resume generation failed. Check your input."
+              );
         } catch {
           message = "Resume generation failed. Check your input.";
         }
@@ -282,6 +374,25 @@ export default function Resume({ demoMode = false }) {
 
       setResumeError(message);
     } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  // Generate a sample preview in demo mode; otherwise download the PDF.
+  const generateResume = async (e) => {
+    e.preventDefault();
+
+    if (demoMode) {
+      setResumeError("");
+      setShowResumePreview(true);
+      setPreviewScrollRequest((request) => request + 1);
+      return;
+    }
+
+    setGenerating(true);
+    try {
+      await downloadResumePdf();
+    } finally {
       setGenerating(false);
     }
   };
@@ -291,6 +402,12 @@ export default function Resume({ demoMode = false }) {
 
   const labelClass =
     "mb-1 block text-sm font-medium text-gray-700";
+
+  const resumeProfileLinks = [
+    resume.linkedin_url,
+    resume.github_url,
+    resume.coding_platform_url,
+  ].filter(Boolean);
 
   return (
     <div className={`resume-center-page min-h-screen p-4 md:p-8${demoMode ? " demo-resume-page" : ""}`}>
@@ -342,94 +459,204 @@ export default function Resume({ demoMode = false }) {
 
         {/* ATS ANALYZER */}
         {activeTab === "analyzer" && (
-          <div className="rounded-xl border bg-white p-6 shadow-sm">
+          <div className="ats-analyzer-panel rounded-xl border bg-white p-6 shadow-sm">
             <h2 className="mb-2 text-xl font-semibold">
               ATS Resume Analyzer
             </h2>
 
-            <p className="mb-6 text-sm text-gray-500">
-              Compare your skills with the job requirements.
+            <p className="ats-analyzer-intro mb-6 text-sm text-gray-500">
+              Estimate how well your resume or listed skills cover a job description.
               {demoMode && " Sample resume and job details are preloaded so you can try it immediately."}
             </p>
 
-            <form onSubmit={analyzeResume} className="space-y-5">
-              <div>
-                <label className={labelClass}>
-                  Your Skills (comma or newline separated)
-                </label>
+            <form
+              onSubmit={analyzeResume}
+              className="ats-analyzer-form space-y-5"
+              noValidate
+            >
+              <section className="ats-input-section">
+                <h3>Resume Input</h3>
+                <div className="ats-input-methods" role="group" aria-label="Resume input method">
+                  <button
+                    type="button"
+                    aria-pressed={analysisInputMode === "upload"}
+                    className={analysisInputMode === "upload" ? "is-active" : ""}
+                    onClick={() => {
+                      setAnalysisInputMode("upload");
+                      setAnalysis(null);
+                      setAnalyzerError("");
+                    }}
+                  >
+                    <FileUp size={17} />
+                    Upload Resume
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={analysisInputMode === "manual"}
+                    className={analysisInputMode === "manual" ? "is-active" : ""}
+                    onClick={() => {
+                      setAnalysisInputMode("manual");
+                      setAnalysis(null);
+                      setAnalyzerError("");
+                    }}
+                  >
+                    <FileText size={17} />
+                    Enter Skills Manually
+                  </button>
+                </div>
+                <p className="ats-input-hint">
+                  Only the selected input method is analyzed. Other saved inputs are ignored.
+                </p>
 
-                <textarea
-                  className={inputClass}
-                  rows="3"
-                  placeholder={"Python, SQL, FastAPI\nReact, Machine Learning"}
-                  value={userSkills}
-                  onChange={(e) => setUserSkills(e.target.value)}
-                  required
-                />
-              </div>
+                {analysisInputMode === "upload" ? (
+                  <div
+                    className={`ats-upload-dropzone${isDraggingResume ? " is-dragging" : ""}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDraggingResume(true);
+                    }}
+                    onDragLeave={() => setIsDraggingResume(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDraggingResume(false);
+                      selectResumeFile(e.dataTransfer.files?.[0]);
+                    }}
+                  >
+                    <input
+                      ref={resumeFileInputRef}
+                      className="ats-file-input"
+                      type="file"
+                      accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      onChange={handleResumeFileChange}
+                      aria-label="Choose a PDF or DOCX resume"
+                    />
+                    {resumeFile ? (
+                      <div className="ats-selected-file">
+                        <FileText size={22} aria-hidden="true" />
+                        <div className="ats-selected-file-details">
+                          <strong>{resumeFile.name}</strong>
+                          <span>{formatFileSize(resumeFile.size)}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="ats-file-action"
+                          onClick={() => resumeFileInputRef.current?.click()}
+                        >
+                          Replace
+                        </button>
+                        <button
+                          type="button"
+                          className="ats-file-remove"
+                          onClick={() => {
+                            setResumeFile(null);
+                            setAnalyzerError("");
+                            setAnalysis(null);
+                          }}
+                          aria-label="Remove uploaded resume"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <FileUp className="ats-upload-icon" size={30} aria-hidden="true" />
+                        <p>Drag and drop your resume here</p>
+                        <span>PDF or DOCX, up to 5 MB</span>
+                        <button
+                          type="button"
+                          className="ats-file-action"
+                          onClick={() => resumeFileInputRef.current?.click()}
+                        >
+                          Browse Files
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="ats-manual-skills">
+                    <label className={labelClass} htmlFor="ats-user-skills">
+                      Your Skills
+                    </label>
+                    <textarea
+                      id="ats-user-skills"
+                      className={inputClass}
+                      rows="3"
+                      placeholder={"Python, SQL, FastAPI\nReact, Machine Learning"}
+                      value={userSkills}
+                      onChange={(e) => {
+                        setUserSkills(e.target.value);
+                        setAnalyzerError("");
+                      }}
+                    />
+                    <span>Separate skills with commas, semicolons, or new lines.</span>
+                  </div>
+                )}
+              </section>
 
-              <div>
-                <label className={labelClass}>
+              <section className="ats-input-section">
+                <label className={labelClass} htmlFor="ats-job-description">
                   Job Description
                 </label>
-
                 <textarea
+                  id="ats-job-description"
                   className={inputClass}
                   rows="8"
-                  placeholder="Paste the complete job description here..."
+                  placeholder="Paste the complete job description here, including responsibilities and required qualifications..."
                   value={jobDescription}
-                  onChange={(e) =>
-                    setJobDescription(e.target.value)
-                  }
-                  required
-                  minLength={30}
+                  onChange={(e) => {
+                    setJobDescription(e.target.value);
+                    setAnalyzerError("");
+                  }}
                 />
-              </div>
+                <div className="ats-character-count">
+                  {jobDescription.length.toLocaleString()} characters (minimum 30)
+                </div>
+              </section>
 
               {analyzerError && (
-                <p className="text-sm text-red-600">
+                <p className="ats-analyzer-error" role="alert">
                   {analyzerError}
                 </p>
               )}
 
-              <button
-                type="submit"
-                disabled={analyzing}
-                className="resume-primary-button rounded-lg px-6 py-3 font-medium text-white disabled:opacity-60"
-              >
-                {analyzing ? (
-                  <>
-                    <Loader2
-                      className="mr-2 inline animate-spin"
-                      size={18}
-                    />
-                    Analyzing...
-                  </>
-                ) : (
-                  "Analyze Skills"
-                )}
-              </button>
+              <div className="ats-analyze-actions">
+                <button
+                  type="submit"
+                  disabled={analyzing}
+                  className="resume-primary-button rounded-lg px-6 py-3 font-medium text-white disabled:opacity-60"
+                >
+                  {analyzing ? (
+                    <>
+                      <Loader2
+                        className="mr-2 inline animate-spin"
+                        size={18}
+                      />
+                      Analyzing...
+                    </>
+                  ) : (
+                    analysisInputMode === "upload" ? "Analyze Resume" : "Analyze Skills"
+                  )}
+                </button>
+                <span>Results are estimated from recognized skills and keywords.</span>
+              </div>
             </form>
 
             {/* Analysis Results */}
             {analysis && (
-              <div className="mt-8 border-t pt-6">
+              <div className="ats-analysis-results">
                 <h3 className="mb-5 text-xl font-semibold">
                   Analysis Results
                 </h3>
 
-                <div className="resume-score-card mb-6 rounded-xl p-6">
-                  <p className="text-sm text-gray-600">
-                    Skill Match Percentage
-                  </p>
-
-                  <p className="resume-score-number mt-2 text-4xl font-bold">
-                    {analysis.match_percentage}%
-                  </p>
-
-                  <div className="mt-4 h-3 overflow-hidden rounded-full bg-gray-200">
+                <div className="ats-score-card">
+                  <div>
+                    <p>Estimated ATS keyword coverage</p>
+                    <span>{analysis.total_matched_skills} of {analysis.total_required_skills} recognized JD skills matched</span>
+                  </div>
+                  <strong>{analysis.match_percentage}%</strong>
+                  <div className="ats-score-track">
                     <div
-                      className="resume-progress-fill h-full rounded-full"
+                      className="ats-score-fill"
                       style={{
                         width: `${Math.min(
                           100,
@@ -440,9 +667,9 @@ export default function Resume({ demoMode = false }) {
                   </div>
                 </div>
 
-                <div className="grid gap-5 md:grid-cols-2">
-                  <div className="rounded-lg border p-4">
-                    <h4 className="mb-3 font-semibold text-green-700">
+                <div className="ats-results-grid">
+                  <div className="ats-result-card">
+                    <h4>
                       Matched Skills
                     </h4>
 
@@ -450,7 +677,7 @@ export default function Resume({ demoMode = false }) {
                       analysis.matched_skills.map((skill) => (
                         <span
                           key={skill}
-                          className="mb-2 mr-2 inline-block rounded-full bg-green-100 px-3 py-1 text-sm text-green-800"
+                          className="ats-skill-chip is-matched"
                         >
                           {skill}
                         </span>
@@ -462,8 +689,8 @@ export default function Resume({ demoMode = false }) {
                     )}
                   </div>
 
-                  <div className="rounded-lg border p-4">
-                    <h4 className="mb-3 font-semibold text-red-700">
+                  <div className="ats-result-card">
+                    <h4>
                       Missing Skills
                     </h4>
 
@@ -471,7 +698,7 @@ export default function Resume({ demoMode = false }) {
                       analysis.missing_skills.map((skill) => (
                         <span
                           key={skill}
-                          className="mb-2 mr-2 inline-block rounded-full bg-red-100 px-3 py-1 text-sm text-red-800"
+                          className="ats-skill-chip is-missing"
                         >
                           {skill}
                         </span>
@@ -482,21 +709,35 @@ export default function Resume({ demoMode = false }) {
                       </p>
                     )}
                   </div>
+
+                  <div className="ats-result-card">
+                    <h4>Relevant JD Keywords</h4>
+                    {analysis.required_skills.length ? (
+                      analysis.required_skills.map((keyword) => (
+                        <span className="ats-skill-chip" key={keyword}>
+                          {keyword}
+                        </span>
+                      ))
+                    ) : (
+                      <p>No recognized keywords were found in the job description.</p>
+                    )}
+                  </div>
                 </div>
 
-                <div className="mt-5 rounded-lg border p-4">
-                  <h4 className="mb-3 font-semibold">
+                <div className="ats-result-card ats-suggestions-card">
+                  <h4>
                     Improvement Suggestions
                   </h4>
 
-                  {analysis.suggestions.map((suggestion, index) => (
-                    <p
-                      key={index}
-                      className="mb-2 text-sm text-gray-600"
-                    >
-                      • {suggestion}
-                    </p>
-                  ))}
+                  {analysis.suggestions.length ? (
+                    <ul>
+                      {analysis.suggestions.map((suggestion, index) => (
+                        <li key={index}>{suggestion}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>No additional suggestions at this time.</p>
+                  )}
                 </div>
               </div>
             )}
@@ -507,7 +748,7 @@ export default function Resume({ demoMode = false }) {
         {activeTab === "builder" && (
           <form
             onSubmit={generateResume}
-            className="space-y-6 rounded-xl border bg-white p-6 shadow-sm"
+            className="resume-builder-form space-y-6 rounded-xl border bg-white p-6 shadow-sm"
           >
             <h2 className="text-xl font-semibold">
               ATS Resume Builder
@@ -519,7 +760,7 @@ export default function Resume({ demoMode = false }) {
             )}
 
             {/* Personal Information */}
-            <section className="space-y-4">
+            <section className="resume-form-section space-y-4">
               <h3 className="border-b pb-2 font-semibold">
                 Personal Information
               </h3>
@@ -665,7 +906,7 @@ export default function Resume({ demoMode = false }) {
             </section>
 
             {/* Education */}
-            <section className="space-y-4">
+            <section className="resume-form-section space-y-4">
               <div className="flex items-center justify-between border-b pb-2">
                 <h3 className="font-semibold">Education</h3>
 
@@ -687,7 +928,7 @@ export default function Resume({ demoMode = false }) {
               </div>
 
               {resume.education.map((item, index) => (
-                <div key={index} className="rounded-lg border p-4">
+                <div key={index} className="resume-form-item rounded-lg border p-4">
                   <div className="mb-3 flex justify-end">
                     {resume.education.length > 1 && (
                       <button
@@ -736,7 +977,7 @@ export default function Resume({ demoMode = false }) {
             </section>
 
             {/* Projects */}
-            <section className="space-y-4">
+            <section className="resume-form-section space-y-4">
               <div className="flex items-center justify-between border-b pb-2">
                 <h3 className="font-semibold">Projects</h3>
 
@@ -760,7 +1001,7 @@ export default function Resume({ demoMode = false }) {
               {resume.projects.map((item, index) => (
                 <div
                   key={index}
-                  className="space-y-3 rounded-lg border p-4"
+                  className="resume-form-item space-y-3 rounded-lg border p-4"
                 >
                   <div className="flex justify-end">
                     {resume.projects.length > 1 && (
@@ -863,7 +1104,7 @@ export default function Resume({ demoMode = false }) {
             </section>
 
             {/* Experience */}
-            <section className="space-y-4">
+            <section className="resume-form-section space-y-4">
               <div className="flex items-center justify-between border-b pb-2">
                 <h3 className="font-semibold">
                   Experience (Optional)
@@ -889,7 +1130,7 @@ export default function Resume({ demoMode = false }) {
               {resume.experience.map((item, index) => (
                 <div
                   key={index}
-                  className="space-y-3 rounded-lg border p-4"
+                  className="resume-form-item space-y-3 rounded-lg border p-4"
                 >
                   <div className="flex justify-end">
                     <button
@@ -955,7 +1196,7 @@ export default function Resume({ demoMode = false }) {
             </section>
 
             {/* Target Job Description */}
-            <section>
+            <section className="resume-form-section">
               <label className={labelClass}>
                 Target Job Description
               </label>
@@ -973,7 +1214,7 @@ export default function Resume({ demoMode = false }) {
               />
             </section>
 
-            {resumeError && (
+            {resumeError && !demoMode && (
               <p className="text-sm text-red-600">
                 {resumeError}
               </p>
@@ -982,7 +1223,9 @@ export default function Resume({ demoMode = false }) {
             <button
               type="submit"
               disabled={generating}
-              className="resume-primary-button rounded-lg px-6 py-3 font-medium text-white disabled:opacity-60"
+              className={`resume-primary-button rounded-lg px-6 py-3 font-medium text-white disabled:opacity-60${
+                demoMode ? " preview-sample-button" : ""
+              }`}
             >
               {generating ? (
                 <>
@@ -1002,64 +1245,123 @@ export default function Resume({ demoMode = false }) {
           </form>
         )}
 
-        {demoMode && showResumePreview && (
-          <section className="resume-print-preview">
-            <div className="resume-preview-actions">
+        {demoMode && activeTab === "builder" && showResumePreview && (
+          <section
+            id="sample-resume-preview"
+            className="resume-print-preview"
+          >
+            <div className="resume-preview-actions" ref={resumePreviewRef}>
               <p>Sample resume preview</p>
               <button
                 type="button"
                 className="primary-button"
-                onClick={() => window.print()}
+                onClick={downloadResumePdf}
+                disabled={downloadingPdf}
+                aria-busy={downloadingPdf}
               >
-                <Download size={17} />
-                Print / Save as PDF
+                {downloadingPdf ? (
+                  <>
+                    <Loader2 className="mr-2 inline animate-spin" size={17} />
+                    Generating PDF...
+                  </>
+                ) : (
+                  <>
+                    <Download size={17} />
+                    Download PDF
+                  </>
+                )}
               </button>
+              {resumeError && (
+                <p className="text-sm text-red-600" role="alert">
+                  {resumeError}
+                </p>
+              )}
             </div>
             <article className="resume-preview-paper">
               <h1>{resume.full_name}</h1>
               <p className="resume-preview-contact">
                 {resume.email} · {resume.phone} · {resume.location}
               </p>
-              <p className="resume-preview-contact">
-                {resume.linkedin_url} · {resume.github_url}
-              </p>
-              <section>
+              {resumeProfileLinks.length > 0 && (
+                <p className="resume-preview-contact">
+                  {resumeProfileLinks.join(" · ")}
+                </p>
+              )}
+              <section className="resume-preview-section">
                 <h2>Professional Summary</h2>
                 <p>{resume.professional_summary}</p>
               </section>
-              <section>
-                <h2>Skills</h2>
+              <section className="resume-preview-section">
+                <h2>Technical Skills</h2>
                 <p>{resume.skills}</p>
               </section>
-              <section>
-                <h2>Experience</h2>
-                {resume.experience.map((item, index) => (
-                  <div key={`${item.company}-${index}`}>
-                    <h3>{item.role} · {item.company}</h3>
-                    <p className="resume-preview-contact">{item.duration}</p>
-                    <p>{item.description}</p>
-                  </div>
-                ))}
-              </section>
-              <section>
-                <h2>Projects</h2>
-                {resume.projects.map((item, index) => (
-                  <div key={`${item.title}-${index}`}>
-                    <h3>{item.title}</h3>
-                    <p>{item.description}</p>
-                    <p className="resume-preview-contact">{item.technologies}</p>
-                  </div>
-                ))}
-              </section>
-              <section>
-                <h2>Education</h2>
-                {resume.education.map((item, index) => (
-                  <div key={`${item.institution}-${index}`}>
-                    <h3>{item.degree}</h3>
-                    <p>{item.institution} · {item.year}{item.score ? ` · ${item.score}` : ""}</p>
-                  </div>
-                ))}
-              </section>
+              {resume.experience.length > 0 && (
+                <section className="resume-preview-section">
+                  <h2>Experience</h2>
+                  {resume.experience.map((item, index) => (
+                    <div
+                      className="resume-preview-entry"
+                      key={`${item.company}-${index}`}
+                    >
+                      <div className="resume-preview-entry-heading">
+                        <h3>
+                          {item.role} <span>· {item.company}</span>
+                        </h3>
+                        <p>{item.duration}</p>
+                      </div>
+                      <ul>
+                        <li>{item.description}</li>
+                      </ul>
+                    </div>
+                  ))}
+                </section>
+              )}
+              {resume.projects.length > 0 && (
+                <section className="resume-preview-section">
+                  <h2>Projects</h2>
+                  {resume.projects.map((item, index) => (
+                    <div
+                      className="resume-preview-entry"
+                      key={`${item.title}-${index}`}
+                    >
+                      <h3>{item.title}</h3>
+                      <ul>
+                        <li>{item.description}</li>
+                      </ul>
+                      {item.technologies && (
+                        <p className="resume-preview-detail">
+                          <strong>Technologies:</strong> {item.technologies}
+                        </p>
+                      )}
+                      {item.github_url && (
+                        <p className="resume-preview-detail">
+                          {item.github_url}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+              {resume.education.length > 0 && (
+                <section className="resume-preview-section">
+                  <h2>Education</h2>
+                  {resume.education.map((item, index) => (
+                    <div
+                      className="resume-preview-entry"
+                      key={`${item.institution}-${index}`}
+                    >
+                      <div className="resume-preview-entry-heading">
+                        <h3>{item.degree}</h3>
+                        <p>{item.year}</p>
+                      </div>
+                      <p>
+                        {item.institution}
+                        {item.score ? ` · ${item.score}` : ""}
+                      </p>
+                    </div>
+                  ))}
+                </section>
+              )}
             </article>
           </section>
         )}

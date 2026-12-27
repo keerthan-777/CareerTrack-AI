@@ -3,15 +3,17 @@ from io import BytesIO
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import (
     SimpleDocTemplate,
     Paragraph,
-    Spacer,
     HRFlowable,
+    KeepTogether,
+    Table,
+    TableStyle,
 )
 
 from app.services.resume_analyzer import extract_skills
@@ -64,7 +66,7 @@ def make_link(label, url):
         return None
 
     return (
-        f'<link href="{href}" color="#2563EB">'
+        f'<link href="{href}" color="#333333">'
         f"<u>{safe_text(label)}</u>"
         "</link>"
     )
@@ -76,65 +78,170 @@ def generate_resume_pdf(resume_data):
     document = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        rightMargin=18 * mm,
-        leftMargin=18 * mm,
-        topMargin=15 * mm,
-        bottomMargin=15 * mm,
+        rightMargin=15.5 * mm,
+        leftMargin=15.5 * mm,
+        topMargin=15.5 * mm,
+        bottomMargin=15.5 * mm,
     )
 
     styles = getSampleStyleSheet()
 
-    # Name
     styles.add(
         ParagraphStyle(
             name="ResumeName",
             parent=styles["Title"],
-            fontSize=21,
+            fontName="Helvetica-Bold",
+            fontSize=18,
+            leading=21,
+            textColor=colors.HexColor("#171717"),
             alignment=TA_CENTER,
-            spaceAfter=5,
+            spaceAfter=3,
         )
     )
 
-    # Contact details and profile links
     styles.add(
         ParagraphStyle(
             name="Contact",
             parent=styles["Normal"],
             fontSize=8.5,
-            leading=12,
+            leading=10.5,
+            textColor=colors.HexColor("#333333"),
             alignment=TA_CENTER,
-            spaceAfter=10,
+            spaceAfter=8,
         )
     )
 
-    # Section headings
     styles.add(
         ParagraphStyle(
             name="Section",
             parent=styles["Heading2"],
-            fontSize=12,
-            textColor=colors.HexColor("#1F3A5F"),
-            spaceBefore=10,
-            spaceAfter=5,
+            fontName="Helvetica-Bold",
+            fontSize=10.5,
+            leading=13,
+            textColor=colors.HexColor("#222222"),
+            spaceBefore=7,
+            spaceAfter=2,
+            keepWithNext=1,
         )
     )
 
-    # Main body
     styles.add(
         ParagraphStyle(
             name="Body",
             parent=styles["Normal"],
             fontSize=9.5,
-            leading=13,
-            spaceAfter=4,
+            leading=12.2,
+            textColor=colors.HexColor("#333333"),
+            spaceAfter=3,
+        )
+    )
+
+    styles.add(
+        ParagraphStyle(
+            name="ResumeBullet",
+            parent=styles["Body"],
+            leftIndent=12,
+            firstLineIndent=0,
+            bulletIndent=0,
+            bulletFontName="Helvetica",
+            bulletFontSize=8,
+            spaceAfter=2,
+        )
+    )
+
+    styles.add(
+        ParagraphStyle(
+            name="EntryHeading",
+            parent=styles["Body"],
+            fontSize=9.5,
+            leading=12,
+            spaceAfter=0,
+        )
+    )
+
+    styles.add(
+        ParagraphStyle(
+            name="EntryDate",
+            parent=styles["Body"],
+            fontSize=8.5,
+            leading=11,
+            alignment=TA_RIGHT,
+            spaceAfter=0,
+        )
+    )
+
+    styles.add(
+        ParagraphStyle(
+            name="EntryDetail",
+            parent=styles["Body"],
+            fontSize=9,
+            leading=11.5,
+            textColor=colors.HexColor("#444444"),
+            spaceAfter=3,
         )
     )
 
     story = []
+    divider_color = colors.HexColor("#777777")
 
-    # --------------------------------------------------
-    # PERSONAL DETAILS
-    # --------------------------------------------------
+    def add_section_heading(title):
+        story.append(
+            KeepTogether(
+                [
+                    Paragraph(title, styles["Section"]),
+                    HRFlowable(
+                        width="100%",
+                        thickness=0.6,
+                        color=divider_color,
+                        spaceBefore=0,
+                        spaceAfter=5,
+                    ),
+                ]
+            )
+        )
+
+    def add_bullets(text):
+        for line in str(text or "").splitlines() or [str(text or "")]:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith(("- ", "* ", "• ", "– ", "— ")):
+                line = line[2:].strip()
+            story.append(
+                Paragraph(
+                    safe_text(line),
+                    styles["ResumeBullet"],
+                    bulletText="•",
+                )
+            )
+
+    def add_aligned_entry(title, detail, date):
+        title_text = safe_text(title)
+        detail_text = safe_text(detail)
+        date_text = safe_text(date)
+        left_content = (
+            f"<b>{title_text}</b>"
+            + (f" <font color='#444444'>| {detail_text}</font>" if detail_text else "")
+        )
+        story.append(
+            Table(
+                [[
+                    Paragraph(left_content, styles["EntryHeading"]),
+                    Paragraph(date_text, styles["EntryDate"]),
+                ]],
+                colWidths=[document.width * 0.74, document.width * 0.26],
+                style=TableStyle(
+                    [
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("TOPPADDING", (0, 0), (-1, -1), 0),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                    ]
+                ),
+            )
+        )
 
     story.append(
         Paragraph(
@@ -196,24 +303,7 @@ def generate_resume_pdf(resume_data):
         )
     )
 
-    story.append(
-        HRFlowable(
-            width="100%",
-            thickness=1,
-            color=colors.HexColor("#1F3A5F"),
-        )
-    )
-
-    # --------------------------------------------------
-    # PROFESSIONAL SUMMARY
-    # --------------------------------------------------
-
-    story.append(
-        Paragraph(
-            "PROFESSIONAL SUMMARY",
-            styles["Section"],
-        )
-    )
+    add_section_heading("PROFESSIONAL SUMMARY")
 
     story.append(
         Paragraph(
@@ -221,11 +311,6 @@ def generate_resume_pdf(resume_data):
             styles["Body"],
         )
     )
-
-    # --------------------------------------------------
-    # TECHNICAL SKILLS
-    # Prioritize skills recognized in the job description.
-    # --------------------------------------------------
 
     required_skills = extract_skills(
         resume_data.job_description
@@ -263,12 +348,7 @@ def generate_resume_pdf(resume_data):
 
     ordered_skills = matching_skills + other_skills
 
-    story.append(
-        Paragraph(
-            "TECHNICAL SKILLS",
-            styles["Section"],
-        )
-    )
+    add_section_heading("TECHNICAL SKILLS")
 
     story.append(
         Paragraph(
@@ -277,134 +357,57 @@ def generate_resume_pdf(resume_data):
         )
     )
 
-    # --------------------------------------------------
-    # EDUCATION
-    # --------------------------------------------------
+    if resume_data.experience:
+        add_section_heading("EXPERIENCE")
 
-    story.append(
-        Paragraph(
-            "EDUCATION",
-            styles["Section"],
-        )
-    )
-
-    for education in resume_data.education:
-        story.append(
-            Paragraph(
-                f"<b>{safe_text(education.degree)}</b>",
-                styles["Body"],
+        for experience in resume_data.experience:
+            add_aligned_entry(
+                experience.role,
+                experience.company,
+                experience.duration,
             )
-        )
+            add_bullets(experience.description)
 
-        details = (
-            f"{safe_text(education.institution)} | "
-            f"{safe_text(education.year)}"
-        )
-
-        if education.score:
-            details += (
-                f" | {safe_text(education.score)}"
-            )
-
-        story.append(
-            Paragraph(
-                details,
-                styles["Body"],
-            )
-        )
-
-    # --------------------------------------------------
-    # PROJECTS
-    # --------------------------------------------------
-
-    story.append(
-        Paragraph(
-            "PROJECTS",
-            styles["Section"],
-        )
-    )
+    add_section_heading("PROJECTS")
 
     for project in resume_data.projects:
-        # Project title
-        story.append(
-            Paragraph(
-                f"<b>{safe_text(project.title)}</b>",
-                styles["Body"],
-            )
-        )
+        add_aligned_entry(project.title, "", "")
+        add_bullets(project.description)
 
-        # Project description
-        story.append(
-            Paragraph(
-                safe_text(project.description),
-                styles["Body"],
-            )
-        )
-
-        # Technologies
         if project.technologies:
-            technologies = ", ".join(
-                project.technologies
-            )
-
+            technologies = ", ".join(project.technologies)
             story.append(
                 Paragraph(
-                    f"<b>Technologies:</b> "
-                    f"{safe_text(technologies)}",
-                    styles["Body"],
+                    f"<b>Technologies:</b> {safe_text(technologies)}",
+                    styles["EntryDetail"],
                 )
             )
 
-        # Optional project GitHub repository
         project_github = make_link(
             "GitHub Repository",
             getattr(project, "github_url", None),
         )
-
         if project_github:
             story.append(
-                Paragraph(
-                    project_github,
-                    styles["Body"],
-                )
+                Paragraph(project_github, styles["EntryDetail"])
             )
 
-    # --------------------------------------------------
-    # WORK EXPERIENCE
-    # --------------------------------------------------
+    add_section_heading("EDUCATION")
 
-    if resume_data.experience:
-        story.append(
-            Paragraph(
-                "EXPERIENCE",
-                styles["Section"],
-            )
+    for education in resume_data.education:
+        add_aligned_entry(
+            education.degree,
+            education.institution,
+            education.year,
         )
-
-        for experience in resume_data.experience:
+        if education.score:
             story.append(
                 Paragraph(
-                    f"<b>{safe_text(experience.role)}</b> - "
-                    f"{safe_text(experience.company)}",
-                    styles["Body"],
+                    safe_text(education.score),
+                    styles["EntryDetail"],
                 )
             )
 
-            story.append(
-                Paragraph(
-                    safe_text(experience.duration),
-                    styles["Body"],
-                )
-            )
-
-            story.append(
-                Paragraph(
-                    safe_text(experience.description),
-                    styles["Body"],
-                )
-            )
-
-    # Build PDF
     document.build(story)
 
     buffer.seek(0)

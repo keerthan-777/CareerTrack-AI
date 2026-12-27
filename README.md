@@ -48,6 +48,10 @@ Features:
 - Matched and missing skill identification.
 - Percentage-based skill matching.
 - Improvement suggestions.
+- Optional PDF and DOCX resume text extraction; uploads are processed in memory, limited to 5 MB, and not saved.
+- Scanned/image-only PDFs are unsupported because OCR is not enabled.
+
+Only the selected input method (resume upload or manual skills) is used for each analysis.
 
 Note: The current analyzer uses predefined skill patterns and does not use an LLM or generative AI.
 
@@ -58,7 +62,7 @@ The demo is available without an account and uses fictional sample applications 
 
 - Demo application changes are saved only in this browser under `careertrack-demo-applications`; they are not sent to or stored in the application database.
 - Demo dashboard and application-management pages use local sample state and do not call protected user endpoints.
-- The sample skill analyzer uses the existing stateless analyzer endpoint. Its sample input is sent for analysis without an authentication token.
+- The sample skill analyzer uses the stateless analyzer endpoints and can compare manually entered skills or an optional PDF/DOCX resume against a job description. Uploaded files are parsed in memory, are limited to 5 MB, and are not stored.
 - The demo resume builder renders a local preview. Use **Print / Save as PDF** to save it through the browser; the authenticated PDF endpoint is not made public.
 - No demo-specific environment variables or backend authorization changes are required. The analyzer needs the existing backend service to be running.
 

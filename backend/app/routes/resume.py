@@ -5,8 +5,7 @@ from app.schemas.resume import ResumeGenerateRequest
 from app.services.resume_generator import generate_resume_pdf
 from app.core.security import get_current_user
 from app.models.user import User
-from fastapi import Depends
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.schemas.resume import (
     ResumeAnalyzeRequest,
@@ -14,6 +13,11 @@ from app.schemas.resume import (
 )
 
 from app.services.resume_analyzer import analyze_resume_skills
+from app.services.resume_parser import (
+    MAX_RESUME_UPLOAD_BYTES,
+    ResumeParseError,
+    extract_resume_text,
+)
 
 router = APIRouter(
     prefix="/resume",
@@ -62,6 +66,39 @@ def analyze_resume(request: ResumeAnalyzeRequest):
         **result,
         "suggestions": suggestions
     }
+
+
+@router.post(
+    "/analyze-upload",
+    response_model=ResumeAnalyzeResponse
+)
+async def analyze_resume_upload(
+    job_description: str = Form(..., min_length=30),
+    resume_file: UploadFile = File(...),
+):
+    try:
+        content = await resume_file.read(MAX_RESUME_UPLOAD_BYTES + 1)
+    finally:
+        await resume_file.close()
+
+    if len(content) > MAX_RESUME_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Resume files must be 5 MB or smaller."
+        )
+
+    try:
+        resume_text = extract_resume_text(resume_file.filename, content)
+    except ResumeParseError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    return analyze_resume(
+        ResumeAnalyzeRequest(
+            job_description=job_description,
+            user_skills=[resume_text],
+        )
+    )
+
 
 @router.post("/generate")
 def generate_resume(
