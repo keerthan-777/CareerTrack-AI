@@ -9,8 +9,10 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");
+  const skipAuth = config.skipAuth;
+  delete config.skipAuth;
 
-  if (token) {
+  if (token && !skipAuth) {
     config.headers.Authorization = `Bearer ${token}`;
   }
 

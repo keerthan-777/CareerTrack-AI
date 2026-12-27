@@ -11,9 +11,11 @@ import {
   Search,
   RotateCcw,
   Briefcase,
+  Eye,
 } from "lucide-react";
 
 import api from "../api/axios";
+import { useDemoApplications } from "../context/DemoContextValue";
 
 // --------------------------------------------------
 // HELPER FUNCTIONS
@@ -59,6 +61,28 @@ const getErrorMessage = (err, fallback) => {
   return fallback;
 };
 
+const filterDemoApplications = (applications, filters) => {
+  const keyword = (filters.search || "").toLowerCase();
+  const location = (filters.location || "").toLowerCase();
+
+  return applications
+    .filter((job) =>
+      `${job.company_name} ${job.job_title}`.toLowerCase().includes(keyword)
+    )
+    .filter((job) => (job.location || "").toLowerCase().includes(location))
+    .filter((job) => !filters.status || job.status === filters.status)
+    .filter((job) => !filters.jobType || job.job_type === filters.jobType)
+    .sort((a, b) => {
+      if (filters.sortOrder === "status") {
+        return a.status.localeCompare(b.status) ||
+          b.application_date.localeCompare(a.application_date);
+      }
+      return filters.sortOrder === "oldest"
+        ? a.application_date.localeCompare(b.application_date)
+        : b.application_date.localeCompare(a.application_date);
+    });
+};
+
 // --------------------------------------------------
 // CONSTANTS
 // --------------------------------------------------
@@ -79,11 +103,15 @@ const jobTypes = [
   "Contract",
 ];
 
+const EMPTY_APPLICATIONS = [];
+
 // --------------------------------------------------
 // JOBS COMPONENT
 // --------------------------------------------------
 
-export default function Jobs() {
+export default function Jobs({ demoMode = false }) {
+  const demoContext = useDemoApplications();
+  const demoApplications = demoContext?.applications ?? EMPTY_APPLICATIONS;
   const [jobs, setJobs] = useState([]);
   const [form, setForm] = useState(createInitialForm);
 
@@ -102,6 +130,7 @@ export default function Jobs() {
   const [sortOrder, setSortOrder] = useState("newest");
 
   const [error, setError] = useState("");
+  const [selectedJob, setSelectedJob] = useState(null);
 
   // --------------------------------------------------
   // FETCH JOB APPLICATIONS
@@ -111,6 +140,11 @@ export default function Jobs() {
     try {
       setLoading(true);
       setError("");
+
+      if (demoMode) {
+        setJobs(filterDemoApplications(demoApplications, filters));
+        return;
+      }
 
       const response = await api.get("/jobs/search", {
         params: {
@@ -132,7 +166,7 @@ export default function Jobs() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [demoMode, demoApplications]);
 
   // Initial fetch
   useEffect(() => {
@@ -227,17 +261,38 @@ export default function Jobs() {
     };
 
     try {
-      if (editingId !== null) {
-        await api.put(`/jobs/${editingId}`, payload);
+      if (demoMode) {
+        const timestamp = new Date().toISOString();
+        const nextApplications = editingId !== null
+          ? demoApplications.map((job) =>
+              job.id === editingId
+                ? { ...job, ...payload, updated_at: timestamp }
+                : job
+            )
+          : [
+              {
+                ...payload,
+                id: Math.max(0, ...demoApplications.map((job) => job.id)) + 1,
+                created_at: timestamp,
+                updated_at: timestamp,
+              },
+              ...demoApplications,
+            ];
+        demoContext.setApplications(nextApplications);
+        setJobs(filterDemoApplications(nextApplications, getCurrentFilters()));
       } else {
-        await api.post("/jobs/", payload);
+        if (editingId !== null) {
+          await api.put(`/jobs/${editingId}`, payload);
+        } else {
+          await api.post("/jobs/", payload);
+        }
       }
 
       setShowForm(false);
       setForm(createInitialForm());
       setEditingId(null);
 
-      await fetchJobs(getCurrentFilters());
+      if (!demoMode) await fetchJobs(getCurrentFilters());
     } catch (err) {
       setError(
         getErrorMessage(err, "Unable to save this application.")
@@ -264,9 +319,14 @@ export default function Jobs() {
     setError("");
 
     try {
-      await api.delete(`/jobs/${id}`);
-
-      await fetchJobs(getCurrentFilters());
+      if (demoMode) {
+        const nextApplications = demoApplications.filter((job) => job.id !== id);
+        demoContext.setApplications(nextApplications);
+        setJobs(filterDemoApplications(nextApplications, getCurrentFilters()));
+      } else {
+        await api.delete(`/jobs/${id}`);
+        await fetchJobs(getCurrentFilters());
+      }
     } catch (err) {
       setError(
         getErrorMessage(err, "Unable to delete application.")
@@ -315,6 +375,8 @@ export default function Jobs() {
   const hasActiveFilters = Boolean(
     search || locationFilter || statusFilter || jobTypeFilter
   );
+  const formStatuses = demoMode ? [...statuses, "Offer"] : statuses;
+  const route = (path) => demoMode ? `/demo${path}` : path;
 
   // --------------------------------------------------
   // UI
@@ -327,14 +389,14 @@ export default function Jobs() {
 
       <header className="jobs-header">
         <div className="jobs-brand">
-          <Link to="/dashboard" className="back-link">
+          <Link to={route("/dashboard")} className="back-link">
             <ArrowLeft size={18} />
           </Link>
 
-          <h2>CareerTrack</h2>
+          <h2>CareerTrack{demoMode ? " Demo" : ""}</h2>
         </div>
 
-        <Link to="/dashboard" className="dashboard-link">
+        <Link to={route("/dashboard")} className="dashboard-link">
           Dashboard
         </Link>
       </header>
@@ -346,7 +408,9 @@ export default function Jobs() {
         <div className="jobs-heading">
           <div>
             <h1>Job Applications</h1>
-            <p>Manage and track all your job applications.</p>
+            <p>{demoMode
+              ? "Browse, filter, and safely edit the sample application pipeline."
+              : "Manage and track all your job applications."}</p>
           </div>
 
           <button
@@ -391,7 +455,7 @@ export default function Jobs() {
           >
             <option value="">All Statuses</option>
 
-            {statuses.map((status) => (
+            {formStatuses.map((status) => (
               <option key={status} value={status}>
                 {status}
               </option>
@@ -417,6 +481,7 @@ export default function Jobs() {
           >
             <option value="newest">Newest First</option>
             <option value="oldest">Oldest First</option>
+            {demoMode && <option value="status">Sort by Status</option>}
           </select>
 
           <button
@@ -543,7 +608,7 @@ export default function Jobs() {
                   value={form.status}
                   onChange={handleChange}
                 >
-                  {statuses.map((status) => (
+                  {formStatuses.map((status) => (
                     <option key={status} value={status}>
                       {status}
                     </option>
@@ -728,6 +793,7 @@ export default function Jobs() {
                     <th>Job Type</th>
                     <th>Status</th>
                     <th>Applied Date</th>
+                    {demoMode && <th>Details</th>}
                     <th>Actions</th>
                   </tr>
                 </thead>
@@ -756,6 +822,20 @@ export default function Jobs() {
                       <td>
                         {job.application_date?.slice(0, 10) || "—"}
                       </td>
+
+                      {demoMode && (
+                        <td>
+                          <button
+                            type="button"
+                            className="edit-button"
+                            title="View application details"
+                            aria-label={`View details for ${job.company_name}`}
+                            onClick={() => setSelectedJob(job)}
+                          >
+                            <Eye size={16} />
+                          </button>
+                        </td>
+                      )}
 
                       <td>
                         <div className="action-buttons">
@@ -798,6 +878,45 @@ export default function Jobs() {
         </section>
 
       </main>
+
+      {selectedJob && (
+        <div
+          className="demo-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedJob(null);
+          }}
+        >
+          <section
+            className="demo-job-details"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="demo-job-title"
+          >
+            <div className="form-heading">
+              <div>
+                <h2 id="demo-job-title">{selectedJob.job_title}</h2>
+                <p>{selectedJob.company_name} · {selectedJob.location || "Location not specified"}</p>
+              </div>
+              <button
+                type="button"
+                className="close-button"
+                aria-label="Close application details"
+                onClick={() => setSelectedJob(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <dl className="demo-job-detail-grid">
+              <div><dt>Status</dt><dd>{selectedJob.status}</dd></div>
+              <div><dt>Job type</dt><dd>{selectedJob.job_type || "—"}</dd></div>
+              <div><dt>Applied</dt><dd>{selectedJob.application_date}</dd></div>
+              <div><dt>Recruiter</dt><dd>{selectedJob.recruiter_name || "—"}</dd></div>
+              <div className="demo-detail-full"><dt>Job description</dt><dd>{selectedJob.job_description || "No description provided."}</dd></div>
+              <div className="demo-detail-full"><dt>Notes</dt><dd>{selectedJob.notes || "No notes yet."}</dd></div>
+            </dl>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

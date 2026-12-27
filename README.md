@@ -10,6 +10,7 @@ CareerTrack AI is a full-stack web application designed to help job seekers mana
 - **Reminders:** Track upcoming job application reminders.
 - **Resume Skill Analyzer:** Compare candidate skills against job descriptions, identify matching and missing skills, and calculate a skill-match percentage.
 - **ATS-Friendly Resume Generator:** Generate structured, professional resumes designed to be readable by Applicant Tracking Systems (ATS).
+- **Try Demo:** Explore a guest dashboard and resume tools with fictional sample data, without creating an account.
 - **Docker Support:** Run the frontend, backend, and MySQL database using Docker Compose.
 
 ## Technology Stack
@@ -49,6 +50,17 @@ Features:
 - Improvement suggestions.
 
 Note: The current analyzer uses predefined skill patterns and does not use an LLM or generative AI.
+
+## Try Demo
+
+Select **Try Demo** on the landing page or visit `http://localhost:5173/demo/dashboard`.
+The demo is available without an account and uses fictional sample applications and resume details.
+
+- Demo application changes are saved only in this browser under `careertrack-demo-applications`; they are not sent to or stored in the application database.
+- Demo dashboard and application-management pages use local sample state and do not call protected user endpoints.
+- The sample skill analyzer uses the existing stateless analyzer endpoint. Its sample input is sent for analysis without an authentication token.
+- The demo resume builder renders a local preview. Use **Print / Save as PDF** to save it through the browser; the authenticated PDF endpoint is not made public.
+- No demo-specific environment variables or backend authorization changes are required. The analyzer needs the existing backend service to be running.
 
 ## ATS-Friendly Resume Generator
 

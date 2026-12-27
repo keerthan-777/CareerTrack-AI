@@ -10,6 +10,48 @@ import {
   Loader2,
 } from "lucide-react";
 
+const createSampleResume = () => ({
+  full_name: "Jordan Lee",
+  email: "jordan.lee@example.com",
+  phone: "+1 (555) 010-2048",
+  location: "Austin, TX",
+  linkedin_url: "https://www.linkedin.com/in/jordan-lee-demo",
+  github_url: "https://github.com/jordan-lee-demo",
+  coding_platform_name: "CodeSignal",
+  coding_platform_url: "https://codesignal.com",
+  professional_summary:
+    "Frontend engineer focused on accessible, data-rich web products. Experienced in building reusable React interfaces and partnering with design and backend teams to ship reliable customer experiences.",
+  skills: "React, TypeScript, JavaScript, CSS, REST APIs, Git, Node.js, SQL",
+  job_description:
+    "We are looking for an engineer with React, TypeScript, CSS, REST APIs, Git, and Docker experience. The role partners with product and design teams to build accessible web applications.",
+  education: [
+    {
+      degree: "B.S. Computer Science",
+      institution: "Lakeside University",
+      year: "2022",
+      score: "3.8 GPA",
+    },
+  ],
+  projects: [
+    {
+      title: "Trailhead — Trip Planning",
+      description:
+        "Built a responsive trip-planning experience with reusable components, map filters, and accessible keyboard navigation.",
+      technologies: "React, TypeScript, CSS",
+      github_url: "https://github.com/jordan-lee-demo/trailhead",
+    },
+  ],
+  experience: [
+    {
+      role: "Frontend Engineer",
+      company: "Fieldnote Studio",
+      duration: "2022 – Present",
+      description:
+        "Delivered customer-facing React features, improved shared UI components, and collaborated with product and QA on releases.",
+    },
+  ],
+});
+
 // Convert FastAPI/Pydantic errors into plain text before rendering in React.
 function getReadableError(detail, fallback) {
   if (typeof detail === "string" && detail.trim()) {
@@ -34,18 +76,22 @@ function getReadableError(detail, fallback) {
   return fallback;
 }
 
-export default function Resume() {
+export default function Resume({ demoMode = false }) {
   const [activeTab, setActiveTab] = useState("analyzer");
 
   // ATS Analyzer states
-  const [jobDescription, setJobDescription] = useState("");
-  const [userSkills, setUserSkills] = useState("");
+  const [jobDescription, setJobDescription] = useState(
+    demoMode ? createSampleResume().job_description : ""
+  );
+  const [userSkills, setUserSkills] = useState(
+    demoMode ? "React, TypeScript, CSS, REST APIs, Git, Node.js" : ""
+  );
   const [analysis, setAnalysis] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzerError, setAnalyzerError] = useState("");
 
   // Resume states
-  const [resume, setResume] = useState({
+  const [resume, setResume] = useState(() => demoMode ? createSampleResume() : ({
     full_name: "",
     email: "",
     phone: "",
@@ -75,10 +121,11 @@ export default function Resume() {
     ],
 
     experience: [],
-  });
+  }));
 
   const [generating, setGenerating] = useState(false);
   const [resumeError, setResumeError] = useState("");
+  const [showResumePreview, setShowResumePreview] = useState(false);
 
   // ATS Resume Analysis
   const analyzeResume = async (e) => {
@@ -96,7 +143,7 @@ export default function Resume() {
       const response = await api.post("/resume/analyze", {
         job_description: jobDescription,
         user_skills: skills,
-      });
+      }, { skipAuth: demoMode });
 
       setAnalysis(response.data);
     } catch (err) {
@@ -146,6 +193,12 @@ export default function Resume() {
     e.preventDefault();
     setGenerating(true);
     setResumeError("");
+
+    if (demoMode) {
+      setShowResumePreview(true);
+      setGenerating(false);
+      return;
+    }
 
     try {
       const payload = {
@@ -234,13 +287,13 @@ export default function Resume() {
   };
 
   const inputClass =
-    "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
+    "resume-input w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none";
 
   const labelClass =
     "mb-1 block text-sm font-medium text-gray-700";
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 md:p-8">
+    <div className={`resume-center-page min-h-screen p-4 md:p-8${demoMode ? " demo-resume-page" : ""}`}>
       <div className="mx-auto max-w-6xl">
 
         {/* Page Heading */}
@@ -251,6 +304,11 @@ export default function Resume() {
           <p className="mt-2 text-gray-500">
             Analyze your skills and generate ATS-friendly resumes.
           </p>
+          {demoMode && (
+            <p className="resume-demo-note mt-2 text-sm">
+              Sample resume data is prefilled. Analyzer input is processed without an account; preview data stays in this browser.
+            </p>
+          )}
         </div>
 
         {/* Tabs */}
@@ -260,7 +318,7 @@ export default function Resume() {
             onClick={() => setActiveTab("analyzer")}
             className={`rounded-lg px-5 py-3 font-medium ${
               activeTab === "analyzer"
-                ? "bg-blue-600 text-white"
+                ? "resume-tab-active"
                 : "border bg-white text-gray-600"
             }`}
           >
@@ -273,7 +331,7 @@ export default function Resume() {
             onClick={() => setActiveTab("builder")}
             className={`rounded-lg px-5 py-3 font-medium ${
               activeTab === "builder"
-                ? "bg-blue-600 text-white"
+                ? "resume-tab-active"
                 : "border bg-white text-gray-600"
             }`}
           >
@@ -291,6 +349,7 @@ export default function Resume() {
 
             <p className="mb-6 text-sm text-gray-500">
               Compare your skills with the job requirements.
+              {demoMode && " Sample resume and job details are preloaded so you can try it immediately."}
             </p>
 
             <form onSubmit={analyzeResume} className="space-y-5">
@@ -336,7 +395,7 @@ export default function Resume() {
               <button
                 type="submit"
                 disabled={analyzing}
-                className="rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                className="resume-primary-button rounded-lg px-6 py-3 font-medium text-white disabled:opacity-60"
               >
                 {analyzing ? (
                   <>
@@ -359,18 +418,18 @@ export default function Resume() {
                   Analysis Results
                 </h3>
 
-                <div className="mb-6 rounded-xl bg-blue-50 p-6">
+                <div className="resume-score-card mb-6 rounded-xl p-6">
                   <p className="text-sm text-gray-600">
                     Skill Match Percentage
                   </p>
 
-                  <p className="mt-2 text-4xl font-bold text-blue-700">
+                  <p className="resume-score-number mt-2 text-4xl font-bold">
                     {analysis.match_percentage}%
                   </p>
 
                   <div className="mt-4 h-3 overflow-hidden rounded-full bg-gray-200">
                     <div
-                      className="h-full rounded-full bg-blue-600"
+                      className="resume-progress-fill h-full rounded-full"
                       style={{
                         width: `${Math.min(
                           100,
@@ -453,6 +512,11 @@ export default function Resume() {
             <h2 className="text-xl font-semibold">
               ATS Resume Builder
             </h2>
+            {demoMode && (
+              <p className="text-sm text-gray-500">
+                This fictional sample is for preview only. No resume is saved to an account.
+              </p>
+            )}
 
             {/* Personal Information */}
             <section className="space-y-4">
@@ -615,7 +679,7 @@ export default function Resume() {
                       score: "",
                     })
                   }
-                  className="text-sm text-blue-600"
+                  className="resume-add-item text-sm"
                 >
                   <Plus className="mr-1 inline" size={16} />
                   Add Education
@@ -686,7 +750,7 @@ export default function Resume() {
                       github_url: "",
                     })
                   }
-                  className="text-sm text-blue-600"
+                  className="resume-add-item text-sm"
                 >
                   <Plus className="mr-1 inline" size={16} />
                   Add Project
@@ -815,7 +879,7 @@ export default function Resume() {
                       description: "",
                     })
                   }
-                  className="text-sm text-blue-600"
+                  className="resume-add-item text-sm"
                 >
                   <Plus className="mr-1 inline" size={16} />
                   Add Experience
@@ -918,7 +982,7 @@ export default function Resume() {
             <button
               type="submit"
               disabled={generating}
-              className="rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+              className="resume-primary-button rounded-lg px-6 py-3 font-medium text-white disabled:opacity-60"
             >
               {generating ? (
                 <>
@@ -931,11 +995,73 @@ export default function Resume() {
               ) : (
                 <>
                   <Download className="mr-2 inline" size={18} />
-                  Generate & Download Resume
+                  {demoMode ? "Preview Sample Resume" : "Generate & Download Resume"}
                 </>
               )}
             </button>
           </form>
+        )}
+
+        {demoMode && showResumePreview && (
+          <section className="resume-print-preview">
+            <div className="resume-preview-actions">
+              <p>Sample resume preview</p>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => window.print()}
+              >
+                <Download size={17} />
+                Print / Save as PDF
+              </button>
+            </div>
+            <article className="resume-preview-paper">
+              <h1>{resume.full_name}</h1>
+              <p className="resume-preview-contact">
+                {resume.email} · {resume.phone} · {resume.location}
+              </p>
+              <p className="resume-preview-contact">
+                {resume.linkedin_url} · {resume.github_url}
+              </p>
+              <section>
+                <h2>Professional Summary</h2>
+                <p>{resume.professional_summary}</p>
+              </section>
+              <section>
+                <h2>Skills</h2>
+                <p>{resume.skills}</p>
+              </section>
+              <section>
+                <h2>Experience</h2>
+                {resume.experience.map((item, index) => (
+                  <div key={`${item.company}-${index}`}>
+                    <h3>{item.role} · {item.company}</h3>
+                    <p className="resume-preview-contact">{item.duration}</p>
+                    <p>{item.description}</p>
+                  </div>
+                ))}
+              </section>
+              <section>
+                <h2>Projects</h2>
+                {resume.projects.map((item, index) => (
+                  <div key={`${item.title}-${index}`}>
+                    <h3>{item.title}</h3>
+                    <p>{item.description}</p>
+                    <p className="resume-preview-contact">{item.technologies}</p>
+                  </div>
+                ))}
+              </section>
+              <section>
+                <h2>Education</h2>
+                {resume.education.map((item, index) => (
+                  <div key={`${item.institution}-${index}`}>
+                    <h3>{item.degree}</h3>
+                    <p>{item.institution} · {item.year}{item.score ? ` · ${item.score}` : ""}</p>
+                  </div>
+                ))}
+              </section>
+            </article>
+          </section>
         )}
       </div>
     </div>
